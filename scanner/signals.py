@@ -90,6 +90,7 @@ def analyze(df: pd.DataFrame, periods=DEFAULT_PERIODS) -> dict | None:
     vr = v[-1] / base_v if base_v > 0 else np.nan
     hist = spread[-SPREAD_HISTORY:]
     pz = perfect_zone(c)
+    wv = wave_stage(c, df["High"].to_numpy(float) if "High" in df else c)
 
     return {
         "d": df.index[-1].strftime("%Y-%m-%d"),
@@ -107,6 +108,103 @@ def analyze(df: pd.DataFrame, periods=DEFAULT_PERIODS) -> dict | None:
         "tv": _r(tv20, 1),
         "vr": _r(vr),
         "pz": pz,
+        "wv": wv,
+    }
+
+
+WAVE_LABEL = {
+    "S": "S파동 하락",          # 완전정배열 꼭지 후 5일선이 240일선 하향 이탈
+    "S2": "S파동 반등",         # 60일선까지 반등(저항 구간)
+    "M": "M파동 하락",          # 60일선 저항 후 S저점 이탈
+    "M2": "M파동 반등",         # 240일선까지 반등(저항 구간)
+    "L": "L파동 하락",          # 240일선 저항 후 재하락 → 완전역배열 진행
+    "R": "완전역배열",          # 5<20<60<120<240 도달
+}
+
+
+def wave_stage(c: np.ndarray, h: np.ndarray) -> dict | None:
+    """완전정배열 꼭지 이후 S→M→L 파동 하락 단계 판정(주의종목).
+
+    1) 완전정배열(5>20>60>120>240) 마지막 시점 = 꼭지
+    2) 이후 5일선이 240일선을 하향 이탈 → S파동
+    3) 60일선까지 반등(고가가 60일선 98% 이상) → S파동 반등
+    4) 반등 후 종가가 S저점 이탈 → M파동
+    5) 240일선까지 반등 → M파동 반등, 이후 60일선 아래로 재하락 → L파동
+    6) 현재 완전역배열 → 완전역배열 도달
+    반등 단계에서 저항을 뚫고 올라서거나(종가가 저항선 +3% 위),
+    종가가 60·120·240일선을 모두 3% 이상 웃돌면 경고 해제.
+    """
+    n = len(c)
+    if n < 262:
+        return None
+    cs = pd.Series(c)
+    m5, m20, m60, m120, m240 = (cs.rolling(p).mean().to_numpy() for p in (5, 20, 60, 120, 240))
+    valid = ~np.isnan(m240)
+    bull = valid & (m5 > m20) & (m20 > m60) & (m60 > m120) & (m120 > m240)
+    bear = valid & (m5 < m20) & (m20 < m60) & (m60 < m120) & (m120 < m240)
+    pk = np.flatnonzero(bull)
+    if not len(pk):
+        return None
+    peak = int(pk[-1])
+    below = valid & (m5 < m240)
+    brk = np.flatnonzero(below[peak + 1:])
+    if not len(brk):
+        return None
+    t_brk = peak + 1 + int(brk[0])
+    last = n - 1
+
+    def first(mask_from: int, cond) -> int | None:
+        idx = np.flatnonzero(cond[mask_from:])
+        return mask_from + int(idx[0]) if len(idx) else None
+
+    def rebound_to(start: int, ma: np.ndarray, depth: float) -> int | None:
+        """start 이후 종가가 ma보다 depth 이상 떨어졌다가 고가가 ma의 98%까지 반등한 첫 시점."""
+        low = np.inf
+        for t in range(start, n):
+            low = min(low, c[t])
+            if t >= start + 3 and low <= ma[t] * (1 - depth) and h[t] >= ma[t] * 0.98:
+                return t
+        return None
+
+    stage, t_stage, s_low, m_low, t_m = "S", t_brk, None, None, None
+    touch60 = rebound_to(t_brk, m60, 0.05)
+    if touch60 is not None:
+        s_low = float(np.min(c[t_brk:touch60 + 1]))
+        stage, t_stage = "S2", touch60
+        t_m = first(touch60, c < s_low * 0.99)
+        if t_m is None:
+            if c[last] > m60[last] * 1.03 and m5[last] > m240[last]:
+                return None  # 60일선 저항 돌파 → 경고 해제
+        else:
+            stage, t_stage = "M", t_m
+            touch240 = rebound_to(t_m, m240, 0.08)
+            if touch240 is not None:
+                m_low = float(np.min(c[t_m:touch240 + 1]))
+                stage, t_stage = "M2", touch240
+                t_l = first(touch240, c < m60)
+                if t_l is not None:
+                    stage, t_stage = "L", t_l
+                elif c[last] > m240[last] * 1.03:
+                    return None  # 240일선 저항 돌파 → 경고 해제
+    # 60·120·240일선을 모두 3% 이상 회복하면 하락 파동 시나리오 무효(경고 해제)
+    if c[last] > max(m60[last], m120[last], m240[last]) * 1.03:
+        return None
+    if s_low is None and touch60 is None:
+        s_low_now = float(np.min(c[t_brk:]))
+    else:
+        s_low_now = s_low
+    if bear[last]:
+        run = _trailing_run(bear)
+        stage, t_stage = "R", last - run + 1
+    if m_low is None and stage in ("M", "M2", "L", "R") and t_m is not None:
+        m_low = float(np.min(c[t_m:]))
+    return {
+        "st": stage,
+        "pk": last - peak,          # 완전정배열 꼭지 이후 경과일
+        "br": last - t_brk,         # 5/240 하향 이탈 이후 경과일
+        "ev": last - t_stage,       # 현재 단계 진입 후 경과일
+        "sl": _r(s_low_now, 0),     # S파동 저점
+        "ml": _r(m_low, 0),         # M파동 저점
     }
 
 

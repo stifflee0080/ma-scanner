@@ -173,3 +173,12 @@ canvas { display: block; width: 100%; touch-action: pan-y; }
   background: #2b3445; color: #fff; padding: 10px 16px; border-radius: 12px; font-size: 14px; z-index: 50;
   box-shadow: 0 6px 20px rgba(0,0,0,.4);
 }
+
+.b.wv1 { background: #3d3412; color: #ffd66b; }
+.b.wv2 { background: #4a2a10; color: #ffab5e; font-weight: 600; }
+.b.wv3 { background: #521a22; color: #ff7d8a; font-weight: 700; }
+.b.wv4 { background: #2e2640; color: #c3b2ff; }
+.kv.warn { border-color: #6a3a1c; background: #22170f; }
+.kv.warn.wv3 { border-color: #7a2a33; background: #261216; }
+.kv.warn.wv1 { border-color: #5e5020; background: #1f1c0e; }
+.kv.warn.wv4 { border-color: #463a66; background: #1b1726; }

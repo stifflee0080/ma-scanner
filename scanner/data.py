@@ -179,11 +179,11 @@ def make_demo(n: int = 300, days: int = 500, seed: int = 7):
     dates = pd.bdate_range(end=pd.Timestamp.today().normalize(), periods=days)
     rows, data = [], {}
     for i in range(n):
-        kind = i % 6
+        kind = i % 7
         code = f"{(i * 37 + 1000) % 100000:05d}0"
         if i % 41 == 0:
             code = code[:5] + "5"  # 우선주 형태
-        name = f"데모{['밀집', '밀집돌파', '상승', '하락', '랜덤', '퍼펙트'][kind]}{i:03d}"
+        name = f"데모{['밀집', '밀집돌파', '상승', '하락', '랜덤', '퍼펙트', '주의'][kind]}{i:03d}"
         if i % 53 == 0:
             name = f"데모스팩{i}호"
         p = np.empty(days)
@@ -191,7 +191,17 @@ def make_demo(n: int = 300, days: int = 500, seed: int = 7):
         drift = rng.normal(0.002, 0.001) * (1 if rng.random() > 0.5 else -1)
         level = None
         for t in range(1, days):
-            if kind == 5:  # 횡보 → 상승(60/240 GC) → 눌림 횡보 → 일부 재상승
+            if kind == 6:  # 상승(완전정배열) → 하락 S → 반등 → M → 반등 → L (종목마다 진행 정도 다름)
+                cut = days - 200 + (i % 5) * 0
+                segs = [(cut, 0.0035), (cut + 45, -0.007), (cut + 75, 0.0045),
+                        (cut + 125, -0.006), (cut + 165, 0.006), (days, -0.006)]
+                stop = days - (i % 4) * 25  # 일부는 앞 단계에서 멈춤
+                if t >= stop:
+                    mu = -0.0005
+                else:
+                    mu = next(m for e, m in segs if t < e)
+                step = mu + rng.normal(0, 0.009)
+            elif kind == 5:  # 횡보 → 상승(60/240 GC) → 눌림 횡보 → 일부 재상승
                 ph = t - (days - 240)
                 if ph < 0:
                     step = rng.normal(-0.0002, 0.009)

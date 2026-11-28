@@ -25,7 +25,8 @@
 
 <nav class="tabs">
   <button data-tab="scan" class="on">스캔 결과</button>
-  <button data-tab="watch">관심종목 <span id="watchCount"></span></button>
+  <button data-tab="warn">⚠ 주의종목</button>
+  <button data-tab="watch">관심 <span id="watchCount"></span></button>
 </nav>
 
 <div class="toolbar">
@@ -68,6 +69,7 @@
         <button class="chip" data-bool="exSpac">스팩</button>
         <button class="chip" data-bool="exEtf">ETF·ETN</button>
         <button class="chip" data-bool="exMgmt">관리종목</button>
+        <button class="chip" data-bool="exWarn">주의종목(S·M·L파동)</button>
       </div>
       <div class="lbl">20일 평균 거래대금</div>
       <div class="seg" data-single="minTv" data-num>

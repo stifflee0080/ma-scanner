@@ -6,13 +6,23 @@ const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const LS_F = 'mas.filters.v1', LS_W = 'mas.watch.v1', LS_SORT = 'mas.sort.v1', LS_RANGE = 'mas.range.v1';
 const MA_COLORS = ['#f5c542', '#ff6b9a', '#4cc9f0', '#a08cff', '#7bd389', '#ff9f43', '#d0d0d0'];
 const UP = '#ff4d5e', DOWN = '#3d8bff';
-const UNIVERSE_KEYS = ['markets', 'exPref', 'exSpac', 'exEtf', 'exMgmt', 'minTv', 'minCap'];
+const UNIVERSE_KEYS = ['markets', 'exPref', 'exSpac', 'exEtf', 'exMgmt', 'minTv', 'minCap', 'exWarn', 'wvStages'];
+const WAVE = {
+  S: { name: 'S파동 하락', lv: 1, desc: '완전정배열 꼭지 후 5일선이 240일선 하향 이탈 · 60일선까지 단기 반등 가능' },
+  S2: { name: 'S파동 반등', lv: 1, desc: '60일선 저항 구간 · S저점을 깨면 M파동 하락' },
+  M: { name: 'M파동 하락', lv: 2, desc: '60일선 저항 후 S저점 이탈 · 2~3개월 뒤 M파동 저점 형성' },
+  M2: { name: 'M파동 반등', lv: 2, desc: '240일선 저항 구간 · 다시 밀리면 L파동(완전역배열) 하락' },
+  L: { name: 'L파동 하락', lv: 3, desc: '240일선 저항 후 재하락 · 등간격 완전역배열까지 하락 위험' },
+  R: { name: '완전역배열', lv: 4, desc: '완전역배열 도달 · 이후 완전정배열 회복까지 장기(최소 1년) 소요' },
+};
+const WAVE_ORDER = ['L', 'M2', 'M', 'S2', 'S', 'R'];
 
 const DEFAULTS = {
   markets: ['KOSPI', 'KOSDAQ'], exPref: true, exSpac: true, exEtf: true, exMgmt: true, minTv: 10, minCap: 0,
   convOn: true, convMax: 5, convDays: 0, convNarrow: false,
   pos: 'any', bkDays: 5, trend: 'any', align: 'any', alignDays: 10,
   gcOn: false, gcPairs: null, gcDays: 5, vr: 0, preset: 'conv',
+  exWarn: false, wvStages: ['S', 'S2', 'M', 'M2', 'L', 'R'],
   pzOn: false, pzStage: 'any', pzGc: 200, pzFlat: 2, pzGap: 3, pzPk: 3, pz240: true,
 };
 const PRESETS = [
@@ -89,11 +99,17 @@ function pzState(s, F) {  // null = 해당 없음, 'wait' = 눌림 구간, 'turn
   return z.s20 > 0 && z.p20 > 0 ? 'turn' : 'wait';
 }
 
-function passes(s, F) {
+function universeOK(s, F) {
   if (!F.markets.includes(s.m)) return false;
   if ((F.exPref && s.pref) || (F.exSpac && s.spac) || (F.exEtf && s.etf) || (F.exMgmt && s.mgmt)) return false;
   if (F.minTv && !(s.tv >= F.minTv)) return false;
   if (F.minCap && s.cap != null && !(s.cap >= F.minCap)) return false;
+  return true;
+}
+
+function passes(s, F) {
+  if (!universeOK(s, F)) return false;
+  if (F.exWarn && s.wv) return false;
   if (F.convOn) {
     if (s.sp == null || s.sp > F.convMax) return false;
     if (F.convDays && s._dur < F.convDays) return false;
@@ -135,6 +151,11 @@ function compute() {
   if (q) {
     arr = S.stocks.filter(s => s.n.toLowerCase().includes(q) || s.c.startsWith(q));
     label = `검색 결과 <b>${arr.length}</b>종목 (조건 무시)`;
+  } else if (S.tab === 'warn') {
+    arr = S.stocks.filter(s => s.wv && F.wvStages.includes(s.wv.st) && universeOK(s, F));
+    label = `주의종목 <b>${arr.length.toLocaleString('ko-KR')}</b> (대상 종목 조건만 적용)`;
+    arr.sort((a, b) => WAVE_ORDER.indexOf(a.wv.st) - WAVE_ORDER.indexOf(b.wv.st) || a.wv.ev - b.wv.ev);
+    S.view = arr; return label;
   } else if (S.tab === 'watch') {
     arr = S.stocks.filter(s => S.watch.has(s.c));
     label = `관심종목 <b>${arr.length}</b>`;
@@ -159,6 +180,7 @@ function spark(sh, th) {
 
 function badges(s) {
   const F = S.F, b = [], pz = pzState(s, F);
+  if (s.wv) b.push(`<span class="b wv${WAVE[s.wv.st].lv}">⚠ ${WAVE[s.wv.st].name} ${s.wv.ev === 0 ? '오늘' : s.wv.ev + '일째'}</span>`);
   if (pz) b.push(`<span class="b pz">퍼펙트존 ${pz === 'turn' ? '↗상승 전환' : '눌림'}</span>`);
   if (s.sp != null) b.push(`<span class="b ${s.sp <= F.convMax ? 'conv' : ''}">밀집 ${s.sp.toFixed(1)}%</span>`);
   if (s._dur > 0) b.push(`<span class="b conv">지속 ${durTxt(s)}</span>`);
@@ -182,10 +204,20 @@ function card(s) {
 
 let rafId = 0;
 function renderList() { cancelAnimationFrame(rafId); rafId = requestAnimationFrame(renderNow); }
+function renderPresets() {
+  if (S.tab === 'warn') {
+    $('#presets').innerHTML = WAVE_ORDER.map(k => `<button class="chip ${S.F.wvStages.includes(k) ? 'on' : ''}" data-wv="${k}">${WAVE[k].name}</button>`).join('') +
+      `<button class="chip" id="btnExport">CSV 내보내기</button>`;
+  } else {
+    $('#presets').innerHTML = PRESETS.map(p => `<button class="chip ${p.id === S.F.preset ? 'on' : ''}" data-p="${p.id}">${p.name}</button>`).join('') +
+      `<button class="chip" id="btnExport">CSV 내보내기</button>`;
+  }
+}
 function renderNow() {
   if (!S.meta) { $('#list').innerHTML = ''; $('#summary').textContent = ''; return; }
   const label = compute();
   $('#summary').innerHTML = label;
+  $('#sort').classList.toggle('hidden', S.tab === 'warn');
   $('#btnApply').textContent = `결과 보기 (${S.view.length.toLocaleString('ko-KR')})`;
   $('#watchCount').textContent = S.watch.size ? `(${S.watch.size})` : '';
   const list = S.view.slice(0, S.shown);
@@ -195,7 +227,7 @@ function renderNow() {
     html = `<div class="empty">${S.tab === 'watch' && !S.q ? '카드의 ★을 눌러 관심종목을 추가하세요.' : '조건에 맞는 종목이 없습니다.<br>밀집도 기준을 넓히거나 조건을 줄여 보세요.'}</div>`;
   }
   $('#list').innerHTML = html;
-  $$('#presets .chip').forEach(c => c.classList.toggle('on', c.dataset.p === S.F.preset));
+  renderPresets();
 }
 
 /* ---------------- 조건 UI ---------------- */
@@ -317,13 +349,21 @@ async function openDetail(code) {
     ['20일 평균 거래대금', eok(s.tv)],
     ['시가총액', eok(s.cap)],
   ];
+  let warnHtml = '';
+  if (s.wv) {
+    const w = s.wv, W = WAVE[w.st];
+    warnHtml = `<div class="kv warn wv${W.lv}" style="grid-column:1/-1"><div class="k">⚠ 주의종목 · ${esc(W.name)} (${w.ev === 0 ? '오늘' : w.ev + '일째'})</div>` +
+      `<div class="v" style="font-size:13.5px;font-weight:500">${esc(W.desc)}</div>` +
+      `<div class="k" style="margin-top:4px">완전정배열 꼭지 ${w.pk}일 전 · 5/240 이탈 ${w.br}일 전` +
+      `${w.sl ? ` · S저점 ${nf(w.sl)}` : ''}${w.ml ? ` · M저점 ${nf(w.ml)}` : ''}</div></div>`;
+  }
   if (s.pz) {
     const z = s.pz, st = pzState(s, S.F);
     kv.push(['60/240 골든크로스', z.gc == null ? (z.g6 > 0 ? '오래 전' : '없음') : ago(z.gc)],
       ['60일선 20일 기울기', pct(z.s60)], ['20일선−60일선 간격', pct(z.gap)], ['20일선 5일 기울기', pct(z.s20)],
       ['20일선 최대 이격(120일)', pct(z.pk)], ['퍼펙트존', st === 'turn' ? '해당 · 상승 전환' : st === 'wait' ? '해당 · 눌림 구간' : '아님']);
   }
-  $('#dGrid').innerHTML = kv.map(([k, v]) => `<div class="kv"><div class="k">${esc(k)}</div><div class="v">${esc(v)}</div></div>`).join('') +
+  $('#dGrid').innerHTML = warnHtml + kv.map(([k, v]) => `<div class="kv"><div class="k">${esc(k)}</div><div class="v">${esc(v)}</div></div>`).join('') +
     `<div class="kv" style="grid-column:1/-1"><div class="k">골든크로스 (최근 ${120}거래일)</div><div class="v" style="font-size:13.5px">${gcs.length ? esc(gcs.join(' · ')) : '없음'}</div></div>`;
   $$('#dRange button').forEach(b => b.classList.toggle('on', +b.dataset.n === S.range));
   if ($('#detail').hidden) openSheet('detail');
@@ -398,6 +438,16 @@ function drawDetail() {
     for (let i = start; i < N; i++) { if (m[i] == null) { pen = false; continue; } pen ? ctx.lineTo(x(i), y(m[i])) : ctx.moveTo(x(i), y(m[i])); pen = true; }
     ctx.stroke();
   });
+  // 주의종목: S저점·M저점 가이드
+  const w = cur.s.wv;
+  if (w) {
+    [[w.sl, 'S저점', '#f5b942'], [w.ml, 'M저점', '#ff6b6b']].forEach(([v, t, col]) => {
+      if (!v || v < lo || v > hi) return;
+      ctx.strokeStyle = col; ctx.lineWidth = 1; ctx.setLineDash([5, 4]);
+      ctx.beginPath(); ctx.moveTo(0, y(v)); ctx.lineTo(W - padR, y(v)); ctx.stroke(); ctx.setLineDash([]);
+      ctx.fillStyle = col; ctx.textAlign = 'left'; ctx.textBaseline = 'bottom'; ctx.fillText(t, 4, y(v) - 2);
+    });
+  }
   // 밀집도 차트
   const th = S.F.convMax;
   let smx = th * 1.3, smn = 0;
@@ -446,8 +496,8 @@ function bindChart() {
 function exportCSV() {
   if (!S.view.length) { toast('내보낼 종목이 없습니다'); return; }
   const head = ['종목명', '코드', '시장', '현재가', '등락률(%)', '밀집도(%)', `밀집지속일(${S.F.convMax}%)`, '최고이평선대비(%)',
-    '상단돌파(일전)', '정배열일수', '장기선기울기(%)', '거래량배수', '20일평균거래대금(억)', '시가총액(억)', '퍼펙트존', '기준일'];
-  const rows = S.view.map(s => [s.n, `'${s.c}`, s.m, s.px, s.ch, s.sp, s._dur, s.vt, s.bk ?? '', s.al ? s.ad : 0, s.sl, s.vr, s.tv, s.cap ?? '', { turn: '상승전환', wait: '눌림' }[pzState(s, S.F)] || '', s.d]);
+    '상단돌파(일전)', '정배열일수', '장기선기울기(%)', '거래량배수', '20일평균거래대금(억)', '시가총액(억)', '퍼펙트존', '주의단계', '기준일'];
+  const rows = S.view.map(s => [s.n, `'${s.c}`, s.m, s.px, s.ch, s.sp, s._dur, s.vt, s.bk ?? '', s.al ? s.ad : 0, s.sl, s.vr, s.tv, s.cap ?? '', { turn: '상승전환', wait: '눌림' }[pzState(s, S.F)] || '', s.wv ? WAVE[s.wv.st].name : '', s.d]);
   const csv = '﻿' + [head, ...rows].map(r => r.map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\r\n');
   const name = `MA밀집_${S.meta.asof}.csv`, blob = new Blob([csv], { type: 'text/csv' });
   const file = new File([blob], name, { type: 'text/csv' });
@@ -461,10 +511,13 @@ function exportCSV() {
 
 /* ---------------- 초기화 ---------------- */
 function init() {
-  $('#presets').innerHTML = PRESETS.map(p => `<button class="chip" data-p="${p.id}">${p.name}</button>`).join('') +
-    `<button class="chip" id="btnExport">CSV 내보내기</button>`;
   $('#presets').addEventListener('click', e => {
     if (e.target.id === 'btnExport') { exportCSV(); return; }
+    const wv = e.target.closest('[data-wv]');
+    if (wv) {
+      const set = new Set(S.F.wvStages); set.has(wv.dataset.wv) ? set.delete(wv.dataset.wv) : set.add(wv.dataset.wv);
+      S.F.wvStages = WAVE_ORDER.filter(k => set.has(k)); saveJSON(LS_F, S.F); renderList(); return;
+    }
     const b = e.target.closest('[data-p]'); if (b) applyPreset(PRESETS.find(p => p.id === b.dataset.p));
   });
   $('#sort').value = S.sort;
