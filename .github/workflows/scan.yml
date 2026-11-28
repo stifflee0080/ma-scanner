@@ -1,1 +1,69 @@
+name: 일일 이평선 스캔
 
+on:
+  schedule:
+    # 평일 16:40 KST (= 07:40 UTC). GitHub 사정으로 수십 분 늦게 시작될 수 있습니다.
+    - cron: '40 7 * * 1-5'
+  workflow_dispatch:
+    inputs:
+      demo:
+        description: '데모 데이터로 배포(설치 확인용)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+  actions: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+
+      - name: 패키지 설치
+        run: pip install -r requirements.txt
+
+      - name: 전 종목 스캔 + 웹앱 빌드
+        env:
+          KRX_ID: ${{ secrets.KRX_ID }}
+          KRX_PW: ${{ secrets.KRX_PW }}
+        run: |
+          mkdir -p site
+          cp -r web/* site/
+          python scanner/scan.py --out site/data ${{ inputs.demo && '--demo' || '' }}
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      # 공개 저장소의 예약 실행은 60일간 활동이 없으면 꺼지므로 매번 다시 켜 둡니다.
+      - name: 예약 실행 유지
+        if: github.event_name == 'schedule'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/scan.yml/enable"
+
+  deploy:
+    needs: scan
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
