@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="MA스캐너">
+<meta name="theme-color" content="#0d1016">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="style.css">
+<title>이평선 밀집 스캐너</title>
+</head>
+<body>
+<header class="top">
+  <div class="title">
+    <h1>이평선 밀집 스캐너</h1>
+    <div id="asof" class="sub">불러오는 중…</div>
+  </div>
+  <button id="btnReload" class="icon-btn" aria-label="새로고침">↻</button>
+</header>
+
+<nav class="tabs">
+  <button data-tab="scan" class="on">스캔 결과</button>
+  <button data-tab="watch">관심종목 <span id="watchCount"></span></button>
+</nav>
+
+<div class="toolbar">
+  <input id="q" type="search" placeholder="종목명·코드 검색 (전 종목)" autocomplete="off" autocorrect="off" spellcheck="false">
+  <button id="btnFilter" class="btn">조건 <span id="filterBadge"></span></button>
+</div>
+<div id="presets" class="chips scroll"></div>
+<div class="summary">
+  <span id="summary"></span>
+  <select id="sort" aria-label="정렬">
+    <option value="sp">밀집도 낮은순</option>
+    <option value="dur">밀집 지속 긴순</option>
+    <option value="bk">돌파 최근순</option>
+    <option value="tv">거래대금 큰순</option>
+    <option value="ch">등락률 높은순</option>
+    <option value="vr">거래량 배수순</option>
+    <option value="cap">시가총액 큰순</option>
+    <option value="pz">20·60일선 간격 좁은순</option>
+  </select>
+</div>
+<main id="list"></main>
+<footer class="foot">투자 판단의 참고 자료입니다. 데이터는 네이버 증권 기준이며 지연·오류가 있을 수 있습니다.</footer>
+
+<!-- 조건 설정 -->
+<section id="filterSheet" class="sheet" hidden>
+  <div class="sheet-head">
+    <h2>검색 조건</h2>
+    <button class="icon-btn" data-close aria-label="닫기">✕</button>
+  </div>
+  <div class="sheet-body">
+    <div class="sec">
+      <h3>대상 종목</h3>
+      <div class="chips" data-multi="markets">
+        <button class="chip" data-v="KOSPI">코스피</button>
+        <button class="chip" data-v="KOSDAQ">코스닥</button>
+      </div>
+      <div class="lbl">제외</div>
+      <div class="chips">
+        <button class="chip" data-bool="exPref">우선주</button>
+        <button class="chip" data-bool="exSpac">스팩</button>
+        <button class="chip" data-bool="exEtf">ETF·ETN</button>
+        <button class="chip" data-bool="exMgmt">관리종목</button>
+      </div>
+      <div class="lbl">20일 평균 거래대금</div>
+      <div class="seg" data-single="minTv" data-num>
+        <button data-v="0">제한없음</button><button data-v="5">5억↑</button><button data-v="10">10억↑</button>
+        <button data-v="30">30억↑</button><button data-v="100">100억↑</button>
+      </div>
+      <div class="lbl">시가총액</div>
+      <div class="seg" data-single="minCap" data-num>
+        <button data-v="0">제한없음</button><button data-v="500">500억↑</button><button data-v="1000">1천억↑</button>
+        <button data-v="3000">3천억↑</button><button data-v="10000">1조↑</button>
+      </div>
+    </div>
+
+    <div class="sec">
+      <h3><span>이평선 밀집 <small id="periodsLabel"></small></span>
+        <label class="switch"><input type="checkbox" data-switch="convOn"><span></span></label></h3>
+      <div data-dep="convOn">
+        <div class="lbl">밀집도 (최고·최저 이평선 간격) <output data-out="convMax"></output></div>
+        <input type="range" data-range="convMax" min="0.5" max="15" step="0.5">
+        <div class="lbl">밀집 지속일 (위 기준 이내 연속) <output data-out="convDays"></output></div>
+        <input type="range" data-range="convDays" min="0" max="60" step="1">
+        <label class="check"><input type="checkbox" data-check="convNarrow"> 수렴 진행 중 (20일 전보다 간격 축소)</label>
+        <div class="help">밀집도 = (가장 높은 이평선 − 가장 낮은 이평선) ÷ 이평선 평균. 값이 작을수록 이평선이 한 점에 모여 있습니다.</div>
+      </div>
+    </div>
+
+    <div class="sec">
+      <h3><span>퍼펙트존 <small>60/240 GC 후 20일선 눌림</small></span>
+        <label class="switch"><input type="checkbox" data-switch="pzOn"><span></span></label></h3>
+      <div data-dep="pzOn">
+        <div class="seg" data-single="pzStage">
+          <button data-v="any">전체</button><button data-v="wait">눌림 구간</button><button data-v="turn">상승 전환</button>
+        </div>
+        <div class="lbl">60/240 골든크로스 경과 <output data-out="pzGc"></output></div>
+        <input type="range" data-range="pzGc" min="10" max="260" step="5">
+        <div class="lbl">60일선 누움 (20일 기울기) <output data-out="pzFlat"></output></div>
+        <input type="range" data-range="pzFlat" min="0.5" max="6" step="0.5">
+        <div class="lbl">20일선과 60일선 간격 <output data-out="pzGap"></output></div>
+        <input type="range" data-range="pzGap" min="0.5" max="8" step="0.5">
+        <div class="lbl">20일선 선행 상승 (최근 120일 최대 이격) <output data-out="pzPk"></output></div>
+        <input type="range" data-range="pzPk" min="0" max="20" step="1">
+        <label class="check"><input type="checkbox" data-check="pz240"> 240일선 하락 아님 (20일 기울기 ≥ 0)</label>
+        <div class="help">60일선이 240일선을 골든크로스한 뒤 60일선이 눕고, 먼저 올라갔던 20일선이 60일선 근처로 내려와 누운 구간입니다. '상승 전환'은 20일선이 다시 고개를 들고(5일 기울기 &gt; 0) 현재가가 20일선 위에 있는 종목입니다. 일봉 기준.</div>
+      </div>
+    </div>
+
+    <div class="sec">
+      <h3>현재가 위치</h3>
+      <div class="seg" data-single="pos">
+        <button data-v="any">무관</button><button data-v="above">모든 이평선 위</button><button data-v="breakout">밀집 상단 돌파</button>
+      </div>
+      <div data-show="pos=breakout">
+        <div class="lbl">돌파 시점 <output data-out="bkDays"></output></div>
+        <input type="range" data-range="bkDays" min="1" max="20" step="1">
+      </div>
+    </div>
+
+    <div class="sec">
+      <h3>장기선 추세 <small id="longLabel"></small></h3>
+      <div class="seg" data-single="trend">
+        <button data-v="any">무관</button><button data-v="up">상승</button><button data-v="flat">하락 아님</button>
+      </div>
+      <div class="help">장기 이평선의 20거래일 기울기 기준 (하락 아님 = −0.5% 이상)</div>
+    </div>
+
+    <div class="sec">
+      <h3>정배열</h3>
+      <div class="seg" data-single="align">
+        <button data-v="any">무관</button><button data-v="now">정배열</button><button data-v="new">신규 진입</button>
+      </div>
+      <div data-show="align=new">
+        <div class="lbl">정배열 진입 <output data-out="alignDays"></output></div>
+        <input type="range" data-range="alignDays" min="1" max="30" step="1">
+      </div>
+    </div>
+
+    <div class="sec">
+      <h3><span>골든크로스</span>
+        <label class="switch"><input type="checkbox" data-switch="gcOn"><span></span></label></h3>
+      <div data-dep="gcOn">
+        <div class="chips" data-multi="gcPairs" id="gcPairs"></div>
+        <div class="lbl">발생 시점 <output data-out="gcDays"></output></div>
+        <input type="range" data-range="gcDays" min="1" max="30" step="1">
+        <div class="help">선택한 조합 중 하나라도 해당 기간에 골든크로스가 나오면 포함</div>
+      </div>
+    </div>
+
+    <div class="sec">
+      <h3>거래량</h3>
+      <div class="seg" data-single="vr" data-num>
+        <button data-v="0">무관</button><button data-v="1.5">1.5배↑</button><button data-v="2">2배↑</button><button data-v="3">3배↑</button>
+      </div>
+      <div class="help">당일 거래량 ÷ 직전 20일 평균 거래량</div>
+    </div>
+  </div>
+  <div class="sheet-foot">
+    <button class="btn ghost" id="btnResetFilter">초기화</button>
+    <button class="btn primary" data-close id="btnApply">결과 보기</button>
+  </div>
+</section>
+
+<!-- 종목 상세 -->
+<section id="detail" class="sheet" hidden>
+  <div class="sheet-head">
+    <h2 id="dName"></h2>
+    <button class="star" id="dStar" aria-label="관심종목">★</button>
+    <button class="icon-btn" data-close aria-label="닫기">✕</button>
+  </div>
+  <div class="sheet-body" style="padding:0">
+    <div class="d-price"><span class="big" id="dPx"></span><span id="dCh"></span></div>
+    <div class="d-tools">
+      <span class="sub" id="dDate"></span>
+      <div class="seg" id="dRange">
+        <button data-n="60">3M</button><button data-n="120">6M</button><button data-n="250">1Y</button>
+      </div>
+    </div>
+    <div class="readout" id="readout">차트를 터치하면 일자별 값이 표시됩니다.</div>
+    <div class="chart-wrap"><canvas id="cv" height="320"></canvas></div>
+    <div class="legend" id="legend"></div>
+    <div class="lbl" style="padding:0 16px">밀집도 추이 (%)</div>
+    <div class="chart-wrap"><canvas id="cv2" height="90"></canvas></div>
+    <div class="grid" id="dGrid"></div>
+    <div class="links">
+      <a class="btn" id="dNaver" target="_blank" rel="noopener">네이버 증권</a>
+      <a class="btn ghost" id="dNaverChart" target="_blank" rel="noopener">네이버 차트</a>
+    </div>
+  </div>
+</section>
+
+<script src="app.js"></script>
+</body>
+</html>
