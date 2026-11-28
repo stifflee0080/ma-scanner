@@ -3,6 +3,7 @@
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const APP_VERSION = 'v2 · 주의종목';
 const LS_F = 'mas.filters.v1', LS_W = 'mas.watch.v1', LS_SORT = 'mas.sort.v1', LS_RANGE = 'mas.range.v1';
 const MA_COLORS = ['#f5c542', '#ff6b9a', '#4cc9f0', '#a08cff', '#7bd389', '#ff9f43', '#d0d0d0'];
 const UP = '#ff4d5e', DOWN = '#3d8bff';
@@ -526,7 +527,10 @@ function init() {
   $$('.tabs button').forEach(b => b.addEventListener('click', () => { setTab(b.dataset.tab); S.shown = 150; renderList(); window.scrollTo(0, 0); }));
   $('#btnFilter').addEventListener('click', () => openSheet('filterSheet'));
   $$('[data-close]').forEach(b => b.addEventListener('click', closeSheet));
-  $('#btnReload').addEventListener('click', () => load(true));
+  $('#btnReload').addEventListener('click', async () => {
+    try { const r = await navigator.serviceWorker?.getRegistration(); await r?.update(); } catch { /* 무시 */ }
+    load(true);
+  });
   $('#list').addEventListener('click', e => {
     if (e.target.id === 'btnMore') { S.shown += 150; renderList(); return; }
     const st = e.target.closest('[data-star]');
@@ -538,7 +542,15 @@ function init() {
   });
   bindFilterUI(); bindChart();
   document.addEventListener('visibilitychange', () => { if (!document.hidden && S.meta) refreshIfNew(); });
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator) {
+    const hadController = !!navigator.serviceWorker.controller;
+    let reloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (hadController && !reloaded) { reloaded = true; location.reload(); }  // 새 버전 적용 시 자동 새로고침
+    });
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => r.update()).catch(() => {});
+  }
+  $('#appVer').textContent = APP_VERSION;
   load();
 }
 
